@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鋼軌磨耗剖面演化 Rail Wear Profile — Archard 磨耗與打磨決策</title>
+<style>
+:root{--bg:#0d1117;--panel:#161c26;--panel2:#1c2432;--ink:#e8edf5;--mut:#93a1b5;--acc:#3fb6a8;--acc2:#f0a832;--bad:#e5484d;--line:#2a3446}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;line-height:1.55}
+header{padding:20px 16px 8px;max-width:1180px;margin:0 auto}
+h1{font-size:1.45rem;margin:0 0 4px}
+h1 .en{color:var(--acc);font-size:1rem;font-weight:600}
+.sub{color:var(--mut);font-size:.9rem;margin:0}
+main{max-width:1180px;margin:0 auto;padding:12px 16px 24px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:330px 1fr}.wide{grid-column:1/-1}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h2{font-size:1.02rem;margin:0 0 10px;color:var(--acc)}
+.ctl{margin:12px 0}
+.ctl label{display:flex;justify-content:space-between;font-size:.88rem;color:var(--mut);margin-bottom:4px}
+.ctl label b{color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+select{width:100%;padding:9px;border-radius:9px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);font-size:.95rem}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+button{flex:1;min-width:120px;padding:11px 10px;border:0;border-radius:10px;background:var(--acc);color:#06231f;font-weight:700;font-size:.95rem;cursor:pointer}
+button.ghost{background:var(--panel2);color:var(--ink);border:1px solid var(--line)}
+button:active{transform:translateY(1px)}
+canvas{width:100%;height:auto;display:block;background:#0a0e14;border:1px solid var(--line);border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px;margin-top:12px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.stat .k{font-size:.76rem;color:var(--mut)}
+.stat .v{font-size:1.22rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{font-size:.76rem;color:var(--mut);font-weight:400}
+.note{font-size:.83rem;color:var(--mut)}
+.eq{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:.9rem;overflow-x:auto;white-space:nowrap}
+.legend{font-size:.82rem;color:var(--mut);margin-top:6px}
+.legend span{margin-right:14px}
+.sw{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 30px;color:var(--mut);font-size:.8rem}
+</style>
+</head>
+<body>
+<header>
+<h1>鋼軌磨耗剖面演化 <span class="en">Rail Wear Profile</span></h1>
+<p class="sub">Archard 磨耗定律驅動輪／軌接觸剖面逐月演化：接觸斑隨踏面磨成貼合凹形而擴大、峰值壓力下降（負回饋），曲線段接觸點移向軌距角並出現輪緣接觸。並以 30 年總成本（打磨費＋剖面偏差罰金＋換軌費，折現）最佳化打磨週期。</p>
+</header>
+<main>
+<section class="panel">
+<h2>⚙️ 磨耗參數</h2>
+<div class="ctl"><label>軸重 <b id="vAxle">17 t</b></label>
+<input type="range" id="inAxle" min="12" max="25" step="0.5" value="17"></div>
+<div class="ctl"><label>年運量 <b id="vMgt">15 MGT/年</b></label>
+<input type="range" id="inMgt" min="2" max="40" step="1" value="15"></div>
+<div class="ctl"><label>Archard 磨耗係數 K <b id="vK">4.0×10⁻⁵</b></label>
+<input type="range" id="inK" min="-5" max="-3.5" step="0.05" value="-4.4"></div>
+<div class="ctl"><label>鋼軌硬度 H <b id="vH">2600 MPa</b></label>
+<input type="range" id="inH" min="1800" max="3600" step="100" value="2600"></div>
+<div class="ctl"><label>蠕滑率 creepage ξ <b id="vCreep">0.60 %</b></label>
+<input type="range" id="inCreep" min="0.1" max="2" step="0.05" value="0.6"></div>
+<div class="ctl"><label>曲線半徑</label>
+<select id="inCurve">
+<option value="9999" selected>直線</option><option value="2000">R = 2000 m</option>
+<option value="1000">R = 1000 m</option><option value="600">R = 600 m</option>
+<option value="400">R = 400 m</option><option value="300">R = 300 m（急曲線）</option>
+</select></div>
+<div class="ctl"><label>模擬年數（剖面圖） <b id="vYears">10 年</b></label>
+<input type="range" id="inYears" min="1" max="30" step="1" value="10"></div>
+<div class="btns">
+<button id="btnOpt">▶ 最佳化打磨週期</button>
+<button id="btnReset" class="ghost">重設預設值</button>
+</div>
+<p class="note">剖面以 1.5 mm 間距離散（軌頭寬 72 mm）。接觸壓力採 Hertz 橢圓分布，斑寬由磨耗後剖面與車輪的相對曲率（貼合度）即時更新；曲線段接觸中心外移，軌距角出現第二接觸峰（輪緣接觸，滑動距離較大）。</p>
+<div class="eq">V = K·W·s / H，　Δh(x) = (K/H)·p(x)·s<sub>滑動</sub></div>
+</section>
+
+<section class="panel">
+<h2>🛤️ 軌頭剖面與接觸壓力</h2>
+<canvas id="cvProfile" width="920" height="440"></canvas>
+<div class="legend"><span><i class="sw" style="background:#5b6b82"></i>新軌剖面</span>
+<span><i class="sw" style="background:#3fb6a8"></i>磨耗後剖面</span>
+<span><i class="sw" style="background:#f0a832"></i>接觸壓力 p(x)</span>
+<span>右側為軌距側（gauge side）</span></div>
+<div class="stats">
+<div class="stat"><div class="k">最大磨耗深度</div><div class="v" id="stWear">—</div></div>
+<div class="stat"><div class="k">剖面偏差 RMS</div><div class="v" id="stDev">—</div></div>
+<div class="stat"><div class="k">峰值接觸壓力</div><div class="v" id="stP0">—</div></div>
+<div class="stat"><div class="k">接觸斑半寬 a</div><div class="v" id="stA">—</div></div>
+<div class="stat"><div class="k">年磨耗率（峰值）</div><div class="v" id="stRate">—</div></div>
+<div class="stat"><div class="k">軌頭剩餘壽命估計</div><div class="v" id="stLife">—</div></div>
+</div>
+</section>
+
+<section class="panel">
+<h2>📈 磨耗與偏差歷程（無打磨）</h2>
+<canvas id="cvHist" width="920" height="300"></canvas>
+<div class="legend"><span><i class="sw" style="background:#e5484d"></i>最大磨耗深度 mm</span>
+<span><i class="sw" style="background:#f0a832"></i>剖面偏差 RMS mm</span></div>
+</section>
+
+<section class="panel">
+<h2>🔧 打磨週期決策（30 年總成本 NPV）</h2>
+<canvas id="cvCost" width="920" height="320"></canvas>
+<div class="stats">
+<div class="stat"><div class="k">最佳打磨週期</div><div class="v" id="stBestInt">—</div></div>
+<div class="stat"><div class="k">最佳總成本</div><div class="v" id="stBestCost">—</div></div>
+<div class="stat"><div class="k">從不打磨成本</div><div class="v" id="stNeverCost">—</div></div>
+<div class="stat"><div class="k">30 年打磨次數</div><div class="v" id="stGrinds">—</div></div>
+</div>
+<p class="note">成本模型（每公里）：打磨 NT$25 萬/次；剖面偏差超過 0.15 mm 後以平方罰金計入（滾動接觸疲勞 RCF 與粗糙度風險的代理指標）；累計軌頭損失達 14 mm 須換軌 NT$600 萬；年折現率 3%。打磨將剖面恢復為目標形狀（下移至最深磨耗點），偏差歸零但消耗軌頭高度——打磨太頻繁反而縮短鋼軌壽命。</p>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途之教學模型。Archard 係數、接觸壓力分布、偏差罰金與成本數字皆為示意／近似參數，剖面演化為簡化模擬，不代表任何實際路線之鋼軌磨耗量測、打磨排程或養護決策，亦不構成工程建議。</p>
+</footer>
+<script>
+'use strict';
+/* ============ Rail wear core (Archard + Hertzian contact) ============ */
+const DX=1.5, XMIN=-36, XMAX=36;
+const XS=[];for(let x=XMIN;x<=XMAX+1e-9;x+=DX)XS.push(+x.toFixed(2));
+function newProfileY(x){
+  const R=300; // crown radius mm
+  let y=-(R-Math.sqrt(Math.max(0,R*R-x*x)));
+  const side=Math.max(0,Math.abs(x)-24);
+  y-=side*side*0.055;
+  return y;
+}
+const YNEW=XS.map(newProfileY);
+function archardVolume(K,W,s,H){return K*W*s/H;} // mm^3 (W:N, s:mm, H:MPa)
+/* Hertz relative radius of curvature at contact centre x.
+   Signed rail curvature kappa = -y'' (convex crown > 0, worn hollow < 0);
+   wheel transverse radius 300 mm. 1/Rrel = 1/300 + kappa: as the tread
+   wears into a conforming hollow, Rrel grows, the patch widens and peak
+   pressure falls (negative feedback). Wide stencil for grid smoothness. */
+function relativeRadius(profile,x){
+  let i=0,best=1e9;
+  XS.forEach((xx,k)=>{const d=Math.abs(xx-x);if(d<best){best=d;i=k;}});
+  i=Math.max(2,Math.min(XS.length-3,i));
+  const d2=(profile[i-2]-2*profile[i]+profile[i+2])/(4*DX*DX); // y''
+  const kappa=-d2;
+  const inv=Math.max(1/1500,1/300+kappa);
+  return Math.min(1500,1/inv);
+}
+/* Contact pressure distribution p(x) [MPa] on the profile grid.
+   params: axleLoadT, curveR (m, 9999=straight). Returns tread+flange peaks,
+   normalized so Lc * integral(p dx) = wheel load W exactly (trapezoid). */
+function contactPressure(params,profile){
+  const W=params.axleLoadT*1000*9.81/2;          // wheel load, N
+  const Lc=11*Math.pow(W/85000,1/3);              // longitudinal patch length, mm
+  const xc=Math.max(0,Math.min(22,5500/(params.curveR||9999))); // contact centre shift
+  const Rloc=relativeRadius(profile,xc);
+  const a=Math.max(3,Math.min(16,6.8*Math.pow(W/85000,1/3)*Math.pow(Rloc/150,1/3)));
+  const flangeShare=Math.max(0,Math.min(0.45,(xc-8)/30));
+  const xf=31,af=3.5;
+  const shapeT=XS.map(x=>{const u=(x-xc)/a;return Math.abs(u)<1?Math.sqrt(1-u*u):0;});
+  const shapeF=XS.map(x=>{const u=(x-xf)/af;return Math.abs(u)<1?Math.sqrt(1-u*u):0;});
+  const trapz=s=>{let t=0;for(let i=0;i<s.length;i++)t+=s[i]*(i===0||i===s.length-1?0.5:1);return t*DX;};
+  const iT=trapz(shapeT),iF=trapz(shapeF);
+  const p0T=iT>0?W*(1-flangeShare)/(Lc*iT):0;
+  const p0F=iF>0?W*flangeShare/(Lc*iF):0;
+  const p=XS.map((x,i)=>p0T*shapeT[i]+p0F*shapeF[i]);
+  const pT=XS.map((x,i)=>p0T*shapeT[i]),pF=XS.map((x,i)=>p0F*shapeF[i]);
+  return{xs:XS,p,pT,pF,W,Lc,xc,a,Rloc,flangeShare,p0:Math.max.apply(null,p)};
+}
+/* Wear depth increment per wheel pass [mm] at each grid point.
+   dh = (K/H) * p(x) * s_slide; flange contact slides 3x (rubbing). */
+function wearPerPass(params,profile){
+  const cp=contactPressure(params,profile);
+  const xi=(params.creepagePct||0.6)/100;
+  const sT=xi*cp.Lc,sF=3*xi*cp.Lc;
+  const dh=XS.map((x,i)=>(params.K/params.H)*(cp.pT[i]*sT+cp.pF[i]*sF));
+  return{dh,contact:cp,slideTread:sT,slideFlange:sF};
+}
+function deviationRMS(profile){
+  let shift=-Infinity;
+  for(let i=0;i<XS.length;i++)shift=Math.max(shift,YNEW[i]-profile[i]);
+  let s=0,cnt=0;
+  for(let i=0;i<XS.length;i++){if(Math.abs(XS[i])>33)continue;
+    const d=profile[i]-(YNEW[i]-shift);s+=d*d;cnt++;}
+  return Math.sqrt(s/cnt);
+}
+function maxWear(profile){
+  let m=0;for(let i=0;i<XS.length;i++)m=Math.max(m,YNEW[i]-profile[i]);return m;
+}
+/* Grinding: restore target shape, shifted down to the deepest worn point.
+   Returns ground profile and material removed at each point (>=0). */
+function grindProfile(profile){
+  let shift=-Infinity;
+  for(let i=0;i<XS.length;i++)shift=Math.max(shift,YNEW[i]-profile[i]);
+  const ground=YNEW.map(y=>y-shift);
+  const removed=profile.map((y,i)=>y-ground[i]);
+  return{profile:ground,removed,shift};
+}
+const HEAD_LIMIT=14; // mm cumulative head loss -> rail replacement
+/* Monthly profile evolution. opts: {months, grindIntervalMonths (0=never),
+   fixedPressure (freeze contact at new-profile shape, for linearity checks),
+   collectHistory} */
+function simulateWear(params,opts){
+  opts=opts||{};
+  const months=opts.months||120;
+  const interval=opts.grindIntervalMonths||0;
+  const passesPerMonth=(params.mgtPerYear*1e6/params.axleLoadT)/12;
+  let profile=YNEW.slice();
+  const frozen=opts.fixedPressure?wearPerPass(params,profile).dh:null;
+  const history=[];let grinds=0,replacements=0,removedTotal=0;
+  for(let m=1;m<=months;m++){
+    const dh=frozen||wearPerPass(params,profile).dh;
+    for(let i=0;i<XS.length;i++)profile[i]-=dh[i]*passesPerMonth;
+    if(interval>0&&m%interval===0&&m<months){
+      const g=grindProfile(profile);profile=g.profile;grinds++;
+      removedTotal+=Math.max.apply(null,g.removed);
+    }
+    if(maxWear(profile)>=HEAD_LIMIT){
+      replacements++;profile=YNEW.slice();
+    }
+    if(opts.collectHistory)history.push({month:m,maxWear:maxWear(profile),
+      deviation:deviationRMS(profile)});
+  }
+  return{profile,history,grinds,replacements,removedTotal,
+         maxWear:maxWear(profile),deviation:deviationRMS(profile),passesPerMonth};
+}
+/* 30-year NPV cost of a grinding interval (per km, NT$). */
+const COST={grind:250000,replacement:6000000,penaltyRate:90000,devFree:0.15,discount:0.03};
+function evaluateGrinding(params,intervalMonths,horizonYears){
+  const months=(horizonYears||30)*12;
+  const passesPerMonth=(params.mgtPerYear*1e6/params.axleLoadT)/12;
+  let profile=YNEW.slice(),npv=0,grinds=0,replacements=0;
+  for(let m=1;m<=months;m++){
+    const dh=wearPerPass(params,profile).dh;
+    for(let i=0;i<XS.length;i++)profile[i]-=dh[i]*passesPerMonth;
+    const disc=Math.pow(1+COST.discount,-m/12);
+    const dev=deviationRMS(profile);
+    if(dev>COST.devFree)npv+=COST.penaltyRate*Math.pow(dev-COST.devFree,2)*disc;
+    if(intervalMonths>0&&m%intervalMonths===0&&m<months){
+      profile=grindProfile(profile).profile;grinds++;npv+=COST.grind*disc;
+    }
+    if(maxWear(profile)>=HEAD_LIMIT){
+      replacements++;profile=YNEW.slice();npv+=COST.replacement*disc;
+    }
+  }
+  return{intervalMonths,npv,grinds,replacements};
+}
+function optimizeGrinding(params,horizonYears){
+  const intervals=[3,6,9,12,18,24,36,48,60,0];
+  const results=intervals.map(iv=>evaluateGrinding(params,iv,horizonYears));
+  let best=results[0];
+  results.forEach(r=>{if(r.npv<best.npv)best=r;});
+  return{results,best,never:results[results.length-1]};
+}
+function defaultParams(){
+  return{axleLoadT:17,mgtPerYear:15,K:Math.pow(10,-4.4),H:2600,creepagePct:0.6,curveR:9999};
+}
+</script>
+<script>
+'use strict';
+/* ============ UI ============ */
+const $=id=>document.getElementById(id);
+const state={params:null,sim:null,opt:null};
+function ctx2d(cv){try{return cv&&cv.getContext?cv.getContext('2d'):null;}catch(e){return null;}}
+function readParams(){
+  return{axleLoadT:+$('inAxle').value,mgtPerYear:+$('inMgt').value,
+    K:Math.pow(10,+$('inK').value),H:+$('inH').value,
+    creepagePct:+$('inCreep').value,curveR:+$('inCurve').value};
+}
+function syncLabels(p){
+  $('vAxle').textContent=p.axleLoadT+' t';
+  $('vMgt').textContent=p.mgtPerYear+' MGT/年';
+  const exp=Math.floor(Math.log10(p.K)),mant=p.K/Math.pow(10,exp);
+  $('vK').textContent=mant.toFixed(1)+'×10'+String(exp).replace('-','⁻').replace(/\d/g,d=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+  $('vH').textContent=p.H+' MPa';
+  $('vCreep').textContent=p.creepagePct.toFixed(2)+' %';
+  $('vYears').textContent=$('inYears').value+' 年';
+}
+function run(){
+  const p=readParams();state.params=p;syncLabels(p);
+  const years=+$('inYears').value;
+  state.sim=simulateWear(p,{months:years*12,collectHistory:true});
+  const cp=contactPressure(p,state.sim.profile);
+  $('stWear').innerHTML=state.sim.maxWear.toFixed(2)+' <span class="u">mm</span>';
+  $('stDev').innerHTML=state.sim.deviation.toFixed(2)+' <span class="u">mm</span>';
+  $('stP0').innerHTML=Math.round(cp.p0)+' <span class="u">MPa</span>';
+  $('stA').innerHTML=cp.a.toFixed(1)+' <span class="u">mm</span>';
+  const rate=state.sim.maxWear/years;
+  $('stRate').innerHTML=rate.toFixed(2)+' <span class="u">mm/年</span>';
+  $('stLife').innerHTML=(rate>0.001?Math.min(99,HEAD_LIMIT/rate).toFixed(0):'—')+' <span class="u">年</span>';
+  drawProfile(cp);drawHist();
+}
+function runOpt(){
+  const p=readParams();state.params=p;
+  state.opt=optimizeGrinding(p,30);
+  const b=state.opt.best;
+  $('stBestInt').innerHTML=b.intervalMonths===0?'從不打磨':b.intervalMonths+' <span class="u">個月</span>';
+  $('stBestCost').innerHTML=(b.npv/10000).toFixed(0)+' <span class="u">萬元/km</span>';
+  $('stNeverCost').innerHTML=(state.opt.never.npv/10000).toFixed(0)+' <span class="u">萬元/km</span>';
+  $('stGrinds').textContent=b.grinds+' 次';
+  drawCost();
+}
+function axes(ctx,W,H,padL,padB){ctx.strokeStyle='#2a3446';ctx.strokeRect(padL,14,W-padL-16,H-14-padB);}
+function drawProfile(cp){
+  const cv=$('cvProfile'),ctx=ctx2d(cv);if(!ctx)return;
+  const W=cv.width,H=cv.height,padL=52,padR=16,padT=18,padB=36;
+  ctx.clearRect(0,0,W,H);
+  const yMin=-13,yMax=2;
+  const X=x=>padL+(x-XMIN)/(XMAX-XMIN)*(W-padL-padR);
+  const Y=y=>padT+(yMax-y)/(yMax-yMin)*(H-padT-padB);
+  ctx.font='12px sans-serif';
+  for(let gy=0;gy>=-12;gy-=4){ctx.strokeStyle='#1c2432';ctx.beginPath();
+    ctx.moveTo(padL,Y(gy));ctx.lineTo(W-padR,Y(gy));ctx.stroke();
+    ctx.fillStyle='#93a1b5';ctx.fillText(gy+'',padL-30,Y(gy)+4);}
+  for(let gx=-30;gx<=30;gx+=15){ctx.fillStyle='#93a1b5';
+    ctx.fillText(gx+'',X(gx)-8,H-14);}
+  ctx.fillText('軌頭橫向位置 x (mm) → 軌距側',W-230,H-14);
+  ctx.fillText('mm',padL-30,14);
+  // wear fill between new and worn
+  ctx.beginPath();
+  XS.forEach((x,i)=>{const px=X(x),py=Y(YNEW[i]);i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);});
+  for(let i=XS.length-1;i>=0;i--)ctx.lineTo(X(XS[i]),Y(state.sim.profile[i]));
+  ctx.closePath();ctx.fillStyle='rgba(229,72,77,.25)';ctx.fill();
+  const plot=(prof,color,width)=>{ctx.beginPath();
+    XS.forEach((x,i)=>{const px=X(x),py=Y(prof[i]);i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);});
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();ctx.lineWidth=1;};
+  plot(YNEW,'#5b6b82',2);plot(state.sim.profile,'#3fb6a8',2.6);
+  // pressure overlay (scaled to top area)
+  const pMax=Math.max(100,cp.p0);
+  ctx.beginPath();
+  XS.forEach((x,i)=>{const px=X(x),py=Y(1.6-(cp.p[i]/pMax)*4.2);
+    i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);});
+  ctx.strokeStyle='#f0a832';ctx.lineWidth=2;ctx.stroke();ctx.lineWidth=1;
+  ctx.fillStyle='#f0a832';
+  ctx.fillText('p₀='+Math.round(cp.p0)+' MPa，x_c='+cp.xc.toFixed(0)+' mm',padL+8,30);
+}
+function drawHist(){
+  const cv=$('cvHist'),ctx=ctx2d(cv);if(!ctx)return;
+  const h=state.sim.history;if(!h.length)return;
+  const W=cv.width,H=cv.height,padL=52,padB=32;
+  ctx.clearRect(0,0,W,H);axes(ctx,W,H,padL,padB);
+  const maxY=Math.max(0.5,...h.map(d=>Math.max(d.maxWear,d.deviation)))*1.1;
+  const X=m=>padL+(m/h[h.length-1].month)*(W-padL-16);
+  const Y=v=>14+(1-v/maxY)*(H-14-padB);
+  ctx.font='12px sans-serif';ctx.fillStyle='#93a1b5';
+  ctx.fillText(maxY.toFixed(1)+' mm',8,24);
+  ctx.fillText((h[h.length-1].month/12)+' 年',W-56,H-12);
+  const line=(key,color)=>{ctx.beginPath();
+    h.forEach((d,i)=>{const px=X(d.month),py=Y(d[key]);i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);});
+    ctx.strokeStyle=color;ctx.lineWidth=2.2;ctx.stroke();ctx.lineWidth=1;};
+  line('maxWear','#e5484d');line('deviation','#f0a832');
+}
+function drawCost(){
+  const cv=$('cvCost'),ctx=ctx2d(cv);if(!ctx||!state.opt)return;
+  const res=state.opt.results,W=cv.width,H=cv.height,padL=64,padB=38;
+  ctx.clearRect(0,0,W,H);axes(ctx,W,H,padL,padB);
+  const maxY=Math.max(...res.map(r=>r.npv))*1.08;
+  const bw=(W-padL-16)/res.length;
+  ctx.font='12px sans-serif';
+  res.forEach((r,i)=>{
+    const bh=(r.npv/maxY)*(H-14-padB);
+    const x=padL+i*bw+4,y=H-padB-bh;
+    ctx.fillStyle=r===state.opt.best?'#3fb6a8':(r.intervalMonths===0?'#e5484d':'#33506b');
+    ctx.fillRect(x,y,bw-8,bh);
+    ctx.fillStyle='#c7d2e2';
+    ctx.fillText((r.npv/10000).toFixed(0),x+2,y-5);
+    ctx.fillStyle='#93a1b5';
+    ctx.fillText(r.intervalMonths===0?'不打磨':r.intervalMonths+'月',x+2,H-16);
+  });
+  ctx.fillStyle='#93a1b5';ctx.fillText('萬元/km',8,24);
+  ctx.fillText('打磨間隔 →',W-90,24);
+}
+['inAxle','inMgt','inK','inH','inCreep','inCurve','inYears'].forEach(id=>
+  $(id).addEventListener('input',run));
+$('btnOpt').addEventListener('click',runOpt);
+$('btnReset').addEventListener('click',()=>{
+  $('inAxle').value=17;$('inMgt').value=15;$('inK').value=-4.4;$('inH').value=2600;
+  $('inCreep').value=0.6;$('inCurve').value=9999;$('inYears').value=10;run();runOpt();});
+run();runOpt();
+window.__app={XS,YNEW,archardVolume,relativeRadius,contactPressure,wearPerPass,
+  deviationRMS,maxWear,grindProfile,simulateWear,evaluateGrinding,optimizeGrinding,
+  defaultParams,HEAD_LIMIT,COST,state};
+</script>
+</body>
+</html>
